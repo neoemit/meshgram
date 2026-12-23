@@ -386,6 +386,22 @@ class CustomMqttTests(ObserverPluginTestCase):
         self.assertEqual([c.network for c in plugin.configs], ["A b", "a-b"])
 
 
+class PublishTopicTests(unittest.TestCase):
+    def test_wildcards_in_a_publish_topic_are_refused(self):
+        for key in ("topic_packets", "topic_status"):
+            for topic in ("meshcore/#", "meshcore/+/packets"):
+                settings = {"iata": "CPT", "servers": {"Z": {"server": "broker.lan", key: topic}}}
+                with self.subTest(key=key, topic=topic):
+                    self.assertIn(key, CustomMqttPlugin(settings).configs[0].validation_error())
+                    with self.assertRaises(SettingsError):
+                        validate(settings, CustomMqttPlugin.settings_schema)
+
+    def test_wildcards_are_fine_in_the_topic_subscribed_to(self):
+        settings = {"iata": "CPT", "servers": {"Z": {"server": "broker.lan", "topic_subscribe": "meshcore/#"}}}
+        validate(settings, CustomMqttPlugin.settings_schema)
+        self.assertIsNone(CustomMqttPlugin(settings).configs[0].validation_error())
+
+
 class ObserverReportingTests(unittest.IsolatedAsyncioTestCase):
     """What shows that packets are uploaded, not just the status."""
 

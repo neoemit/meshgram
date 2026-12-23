@@ -41,6 +41,9 @@ from .mqtt_observer import (
 SHARED_SETTINGS = ("iata", "status_interval_seconds", "private_key")
 SUBSCRIBER_HINT = "Device-signed logins usually can only publish; the broker's operator can give you an account that reads."
 
+# Topics that are published to can't hold MQTT wildcards.
+PUBLISH_TOPIC_RULE = {"pattern": "^[^#+]*$", "x-pattern-message": "can't contain the wildcards # or +"}
+
 SERVER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["server"],
@@ -86,8 +89,9 @@ SERVER_SCHEMA: dict[str, Any] = {
             "title": "Packets topic",
             "description": "{IATA}: the region code, {PUBLIC_KEY}: the radio's public key.",
             "default": DEFAULT_TOPIC_PACKETS,
+            **PUBLISH_TOPIC_RULE,
         },
-        "topic_status": {"type": "string", "title": "Status topic", "default": DEFAULT_TOPIC_STATUS},
+        "topic_status": {"type": "string", "title": "Status topic", "default": DEFAULT_TOPIC_STATUS, **PUBLISH_TOPIC_RULE},
         "topic_subscribe": {
             "type": "string",
             "title": "Topic to read other observers' packets from",

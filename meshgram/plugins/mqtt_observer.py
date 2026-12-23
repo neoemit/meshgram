@@ -244,6 +244,9 @@ class ObserverConfig:
             return "the registration key (topic token) may only have letters, digits, '-' and '_'"
         if not self.topic_token and any("{TOKEN}" in topic for topic in (self.topic_status, self.topic_packets)):
             return "the topics need a token ({TOKEN}) and none is set"
+        for key, topic in (("topic_status", self.topic_status), ("topic_packets", self.topic_packets)):
+            if "#" in topic or "+" in topic:
+                return f"{key} can't contain the wildcards '#' or '+' (it's published to, not subscribed to): {topic}"
         return None
 
     def owner_claims(self) -> dict[str, str]:
