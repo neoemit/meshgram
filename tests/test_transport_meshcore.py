@@ -465,6 +465,23 @@ class MeshCoreTransportTests(unittest.TestCase):
             [("AB", "MeshMapper", True), ("CD", "LetsMesh", True), ("EF", None, False), ("EF", None, True)],
         )
 
+    def test_radio_stats_use_meshcoretomqtt_names_and_skip_what_fails(self):
+        transport = self._make_transport()
+
+        async def command(name, *args, **kwargs):
+            if name == "get_stats_radio":
+                raise RadioCommandError("the radio's firmware doesn't support this")
+            if name == "get_stats_core":
+                return {"battery_mv": 4100, "errors": 0}
+            return {"recv": 12, "sent": 3, "flood_rx": 9}
+
+        transport.command = command
+
+        self.assertEqual(
+            asyncio.run(transport.radio_stats()),
+            {"battery_mv": 4100, "debug_flags": 0, "packets_received": 12, "packets_sent": 3},
+        )
+
     def test_sign_with_device_returns_signature_bytes(self):
         transport = self._make_transport()
         loop = asyncio.new_event_loop()
