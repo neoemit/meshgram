@@ -660,6 +660,14 @@ plugins:
 
 Each server's connections show in the web app as `<name> MQTT (publish)` and `<name> MQTT (subscribe)` (folded into the header's **MQTT** dot), and its log lines start with `<name>:`. A server with a username but no password is shown as off, with `set the password for <username>`, until you set one.
 
+### The status shows up, but no packets
+
+Every MQTT observer plugin sends the status on a timer, whether or not the radio hears anything, and a retained status stays on the broker after the observer is gone. So `online` alone doesn't mean packets are uploaded. To see where they stop:
+
+1. **Meshgram's log.** `published the first packet to …` appears once, then every `status_interval_seconds` either `N of M packets published in the last 5 min` or a warning, `no packets from the radio in the last 5 min`. The web app's connection detail says the same.
+2. **The status document.** Its `stats` show what the radio itself reports (`packets_received`, `rx_air_secs`, `noise_floor`, …). If those counters don't move, the radio isn't receiving: check its frequency settings and antenna.
+3. **The broker.** If Meshgram reports packets as published but they don't arrive, check the login's permissions. A broker can drop a publish it doesn't allow without telling the client (Mosquitto does, at the QoS 0 observers use), so `…/status` can work while `…/packets` doesn't. Packets aren't retained, so subscribe (`meshcore/<IATA>/<PUBLIC_KEY>/#`) and wait for traffic.
+
 ### Receiving other observers' packets over MQTT
 
 Uploading needs no account, but *reading* the packets other observers upload does, on every one of these networks. This guide covers the subscriber side of `meshmapper`, `letsmesh` and `meshrank` (`custom_mqtt` reads with its servers' own logins; see above).

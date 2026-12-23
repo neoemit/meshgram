@@ -28,6 +28,12 @@ DEFAULT_MAX_CHANNELS = 8
 # server it uploads to, say) is the same reception: dropped.
 REMOTE_DEDUPE_TTL_SECONDS = 60.0
 DISCONNECT_TIMEOUT_SECONDS = 5.0
+# Library command -> its fields, under the names meshcoretomqtt uses in an observer's status.
+RADIO_STATS = {
+    "get_stats_core": {"battery_mv": "battery_mv", "uptime_secs": "uptime_secs", "errors": "debug_flags", "queue_len": "queue_len"},
+    "get_stats_radio": {"noise_floor": "noise_floor", "tx_air_secs": "tx_air_secs", "rx_air_secs": "rx_air_secs"},
+    "get_stats_packets": {"recv": "packets_received", "sent": "packets_sent", "recv_errors": "recv_errors"},
+}
 
 # Friendlier text for the companion protocol's error codes.
 _ERROR_TEXT = {
@@ -584,6 +590,19 @@ class MeshCoreTransport:
             return {}
         payload = getattr(result, "payload", None)
         return dict(payload) if isinstance(payload, dict) else {}
+
+    async def radio_stats(self) -> dict[str, Any]:
+        """The radio's statistics (``RADIO_STATS``); whatever it can't report is left out."""
+        stats: dict[str, Any] = {}
+        for command, names in RADIO_STATS.items():
+            try:
+                payload = await self.command(command)
+            except Exception as exc:  # older firmware, or the radio is gone
+                LOGGER.debug("MeshCore %s failed: %s", command, exc)
+                continue
+            if isinstance(payload, dict):
+                stats.update({name: payload[key] for key, name in names.items() if key in payload})
+        return stats
 
     async def sign_with_device(self, data: bytes) -> bytes:
         """Sign ``data`` with the radio's identity key (Ed25519) without exporting it."""

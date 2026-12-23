@@ -457,6 +457,12 @@ class ObserverUploader:
         self._token_task: Optional[asyncio.Task[None]] = None
         self._status_task: Optional[asyncio.Task[None]] = None
         self._refresh_now: Optional[asyncio.Event] = None
+        self._stats: dict[str, Any] = {}
+        # Packets since the last status update.
+        self._heard = 0
+        self._published = 0
+        self._publish_logged = False
+        self._quiet_logged = False
 
     # Identity ----------------------------------------------------------------
 
@@ -704,7 +710,7 @@ class ObserverUploader:
         self._loop.call_soon_threadsafe(self._refresh_now.set)
 
     def build_status(self, status: str) -> dict[str, Any]:
-        return {
+        message: dict[str, Any] = {
             "status": status,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "origin": self._origin,
@@ -714,6 +720,9 @@ class ObserverUploader:
             "radio": self._radio,
             "client_version": CLIENT_VERSION,
         }
+        if status == "online" and self._stats:
+            message["stats"] = dict(self._stats)
+        return message
 
     def _publish_status(self, status: str) -> Any:
         if self._client is None or not self._connected:
@@ -729,12 +738,41 @@ class ObserverUploader:
             LOGGER.warning("%s: status publish failed: %s", self._label, exc)
             return None
 
+    async def _radio_stats(self) -> dict[str, Any]:
+        query = getattr(self._transport, "radio_stats", None)
+        if not callable(query) or not self._transport.is_connected:
+            return {}
+        return await query()
+
     async def _status_loop(self) -> None:
+        self._stats = await self._radio_stats()
         while True:
             await asyncio.sleep(self.config.status_interval_seconds)
+            self._stats = await self._radio_stats()
             self._publish_status("online")
+            self._report_packets()
+
+    def _report_packets(self) -> None:
+        """Say what became of the radio's packets: "online" alone doesn't show that any are uploaded."""
+        heard, published = self._heard, self._published
+        self._heard = self._published = 0
+        if self._client is None or not self._connected:
+            return
+        minutes = max(1, round(self.config.status_interval_seconds / 60))
+        destination = f"{self.config.server} → {self._topic(self.config.topic_packets, shown=True)}"
+        if heard:
+            self._quiet_logged = False
+            summary = f"{published} of {heard} packets published in the last {minutes} min"
+            LOGGER.info("%s: %s", self._label, summary)
+        else:
+            summary = f"no packets from the radio in the last {minutes} min"
+            if not self._quiet_logged:
+                self._quiet_logged = True
+                LOGGER.warning("%s: %s, so there is nothing to upload", self._label, summary)
+        self._set_status(CONNECTED, f"{destination}; {summary}")
 
     async def handle_rx_log(self, rx_log: dict[str, Any]) -> None:
+        self._heard += 1
         if self._client is None or not self._connected or not self._public_key:
             return
         message = build_packet_message(rx_log, self._origin, self._public_key)
@@ -742,10 +780,22 @@ class ObserverUploader:
             LOGGER.debug("%s: skipping undecodable RX log: %s", self._label, rx_log.get("raw_hex"))
             return
         try:
-            self._client.publish(self._topic(self.config.topic_packets), json.dumps(message), qos=0, retain=False)
+            info = self._client.publish(self._topic(self.config.topic_packets), json.dumps(message), qos=0, retain=False)
         except Exception as exc:
             LOGGER.warning("%s: packet publish failed: %s", self._label, exc)
             return
+        # paho reports most failures in the result instead of raising.
+        if getattr(info, "rc", 0) != 0:
+            LOGGER.warning("%s: packet publish failed (MQTT error %s)", self._label, info.rc)
+            return
+        self._published += 1
+        if not self._publish_logged:
+            self._publish_logged = True
+            LOGGER.info(
+                "%s: published the first packet to %s",
+                self._label,
+                self._topic(self.config.topic_packets, shown=True),
+            )
         LOGGER.debug(
             "%s: published packet type=%s route=%s len=%s hash=%s",
             self._label,

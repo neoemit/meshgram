@@ -386,5 +386,66 @@ class CustomMqttTests(ObserverPluginTestCase):
         self.assertEqual([c.network for c in plugin.configs], ["A b", "a-b"])
 
 
+class ObserverReportingTests(unittest.IsolatedAsyncioTestCase):
+    """What shows that packets are uploaded, not just the status."""
+
+    RX_LOG = {"payload": "0d0001020304", "snr": 5.0, "rssi": -90}
+
+    async def asyncSetUp(self):
+        self.clients: list[_FakeMqttClient] = []
+        self.transport = _FakeTransport()
+
+        async def radio_stats():
+            return {"noise_floor": -110, "rx_air_secs": 42}
+
+        self.transport.radio_stats = radio_stats
+
+        def factory(client_id, transport):
+            self.clients.append(_FakeMqttClient(client_id, transport))
+            return self.clients[-1]
+
+        config = ObserverConfig(iata="CPT", server="broker.lan", auth="none", tls=False)
+        self.status = StatusRegistry()
+        self.uploader = ObserverUploader(config, client_factory=factory, status=self.status)
+        await self.uploader.on_device_connected(self.transport)
+        for _ in range(10):
+            await asyncio.sleep(0)
+        self.client = self.clients[0]
+        self.client.on_connect(self.client, None, None, _ReasonCode(0), None)
+
+    async def asyncTearDown(self):
+        await self.uploader.stop()
+
+    def _detail(self) -> str:
+        return self.status.get("mqtt_publish")["detail"]
+
+    async def test_online_status_carries_radio_stats_and_offline_does_not(self):
+        _, status, _, _ = self.client.published[0]
+        self.assertEqual(status["stats"], {"noise_floor": -110, "rx_air_secs": 42})
+        self.assertNotIn("stats", self.uploader.build_status("offline"))
+
+    async def test_reports_packets_published(self):
+        await self.uploader.handle_rx_log(self.RX_LOG)
+        self.uploader._report_packets()
+        self.assertIn("1 of 1 packets published", self._detail())
+
+    async def test_failed_publish_is_not_counted(self):
+        class Refused:
+            rc = 4
+
+        self.client.publish = lambda *args, **kwargs: Refused()
+        with self.assertLogs("meshgram.plugins.mqtt_observer", "WARNING"):
+            await self.uploader.handle_rx_log(self.RX_LOG)
+        self.uploader._report_packets()
+        self.assertIn("0 of 1 packets published", self._detail())
+
+    async def test_warns_once_when_the_radio_delivers_nothing(self):
+        with self.assertLogs("meshgram.plugins.mqtt_observer", "WARNING"):
+            self.uploader._report_packets()
+        with self.assertNoLogs("meshgram.plugins.mqtt_observer", "WARNING"):
+            self.uploader._report_packets()
+        self.assertIn("no packets from the radio", self._detail())
+
+
 if __name__ == "__main__":
     unittest.main()
